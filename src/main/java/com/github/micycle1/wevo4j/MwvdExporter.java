@@ -24,8 +24,11 @@ public final class MwvdExporter {
 
 	public sealed interface EdgePiece permits ArcPiece, SegPiece {
 		Coordinate start();
+
 		Coordinate end();
+
 		int s1();
+
 		int s2();
 	}
 
@@ -261,33 +264,24 @@ public final class MwvdExporter {
 
 	private List<MwvdGeom.Segment> boxSides(Envelope box) {
 		Coordinate[] corners = boxCorners(box);
-		return List.of(
-				new MwvdGeom.Segment(corners[0], corners[1]),
-				new MwvdGeom.Segment(corners[1], corners[2]),
-				new MwvdGeom.Segment(corners[2], corners[3]),
+		return List.of(new MwvdGeom.Segment(corners[0], corners[1]), new MwvdGeom.Segment(corners[1], corners[2]), new MwvdGeom.Segment(corners[2], corners[3]),
 				new MwvdGeom.Segment(corners[3], corners[0]));
 	}
 
 	private Coordinate[] boxCorners(Envelope box) {
-		return new Coordinate[] {
-				new Coordinate(box.getMinX(), box.getMinY()),
-				new Coordinate(box.getMaxX(), box.getMinY()),
-				new Coordinate(box.getMaxX(), box.getMaxY()),
-				new Coordinate(box.getMinX(), box.getMaxY())
-		};
+		return new Coordinate[] { new Coordinate(box.getMinX(), box.getMinY()), new Coordinate(box.getMaxX(), box.getMinY()),
+				new Coordinate(box.getMaxX(), box.getMaxY()), new Coordinate(box.getMinX(), box.getMaxY()) };
 	}
 
 	private boolean insideBox(Coordinate p, Envelope box) {
-		return g.le(box.getMinX(), p.x) && g.le(p.x, box.getMaxX())
-				&& g.le(box.getMinY(), p.y) && g.le(p.y, box.getMaxY());
+		return g.le(box.getMinX(), p.x) && g.le(p.x, box.getMaxX()) && g.le(box.getMinY(), p.y) && g.le(p.y, box.getMaxY());
 	}
 
 	private boolean onBoundary(Coordinate p, Envelope box) {
 		if (!insideBox(p, box)) {
 			return false;
 		}
-		return g.eq(p.x, box.getMinX()) || g.eq(p.x, box.getMaxX())
-				|| g.eq(p.y, box.getMinY()) || g.eq(p.y, box.getMaxY());
+		return g.eq(p.x, box.getMinX()) || g.eq(p.x, box.getMaxX()) || g.eq(p.y, box.getMinY()) || g.eq(p.y, box.getMaxY());
 	}
 
 	private double segmentParam(MwvdGeom.Segment seg, Coordinate p) {
@@ -301,9 +295,7 @@ public final class MwvdExporter {
 	}
 
 	private Coordinate segmentPoint(MwvdGeom.Segment seg, double t) {
-		return new Coordinate(
-				seg.a().x + (seg.b().x - seg.a().x) * t,
-				seg.a().y + (seg.b().y - seg.a().y) * t);
+		return new Coordinate(seg.a().x + (seg.b().x - seg.a().x) * t, seg.a().y + (seg.b().y - seg.a().y) * t);
 	}
 
 	private double arcParam(MwvdGeom.Arc arc, Coordinate p) {
@@ -323,20 +315,12 @@ public final class MwvdExporter {
 		return switch (edge) {
 			case ArcPiece a -> {
 				Coordinate[] forward = approxArc(a);
-				yield new EdgeShape(
-						a.start(),
-						a.end(),
-						forward,
-						reversed(forward),
-						g.normAngle(g.angle(a.arc().circle().c(), a.start()) + Math.PI / 2.0),
+				yield new EdgeShape(a.start(), a.end(), forward, reversed(forward), g.normAngle(g.angle(a.arc().circle().c(), a.start()) + Math.PI / 2.0),
 						g.normAngle(g.angle(a.arc().circle().c(), a.end()) - Math.PI / 2.0));
 			}
-			case SegPiece s -> new EdgeShape(
-					s.start(),
-					s.end(),
+			case SegPiece s -> new EdgeShape(s.start(), s.end(),
 					new Coordinate[] { new Coordinate(s.start().x, s.start().y), new Coordinate(s.end().x, s.end().y) },
-					new Coordinate[] { new Coordinate(s.end().x, s.end().y), new Coordinate(s.start().x, s.start().y) },
-					g.angle(s.start(), s.end()),
+					new Coordinate[] { new Coordinate(s.end().x, s.end().y), new Coordinate(s.start().x, s.start().y) }, g.angle(s.start(), s.end()),
 					g.angle(s.end(), s.start()));
 		};
 	}
@@ -353,15 +337,11 @@ public final class MwvdExporter {
 	private Coordinate[] approxArc(ArcPiece edge) {
 		double sweep = g.ccwSweep(edge.arc().a0(), edge.arc().a1());
 		if (g.eq(sweep, 0.0)) {
-			return new Coordinate[] {
-					new Coordinate(edge.start().x, edge.start().y),
-					new Coordinate(edge.end().x, edge.end().y)
-			};
+			return new Coordinate[] { new Coordinate(edge.start().x, edge.start().y), new Coordinate(edge.end().x, edge.end().y) };
 		}
 
 		double r = edge.arc().circle().r();
-		double maxStep = r <= chordTol ? Math.PI / 8.0
-				: Math.min(Math.PI / 8.0, 2.0 * Math.acos(Math.max(-1.0, 1.0 - chordTol / r)));
+		double maxStep = r <= chordTol ? Math.PI / 8.0 : Math.min(Math.PI / 8.0, 2.0 * Math.acos(Math.max(-1.0, 1.0 - chordTol / r)));
 
 		int n = Math.max(1, (int) Math.ceil(sweep / maxStep));
 		Coordinate[] cs = new Coordinate[n + 1];
@@ -394,13 +374,7 @@ public final class MwvdExporter {
 		}
 	}
 
-	private record EdgeShape(
-			Coordinate start,
-			Coordinate end,
-			Coordinate[] forward,
-			Coordinate[] reverse,
-			double forwardAngle,
-			double reverseAngle) {
+	private record EdgeShape(Coordinate start, Coordinate end, Coordinate[] forward, Coordinate[] reverse, double forwardAngle, double reverseAngle) {
 	}
 
 	private final class HalfEdgeGraph {
@@ -413,14 +387,8 @@ public final class MwvdExporter {
 		}
 
 		void addBoundary(Coordinate a, Coordinate b) {
-			Coordinate[] forward = {
-					new Coordinate(a.x, a.y),
-					new Coordinate(b.x, b.y)
-			};
-			Coordinate[] reverse = {
-					new Coordinate(b.x, b.y),
-					new Coordinate(a.x, a.y)
-			};
+			Coordinate[] forward = { new Coordinate(a.x, a.y), new Coordinate(b.x, b.y) };
+			Coordinate[] reverse = { new Coordinate(b.x, b.y), new Coordinate(a.x, a.y) };
 			add(a, b, forward, reverse, g.angle(a, b), g.angle(b, a));
 		}
 
