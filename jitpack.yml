@@ -1,0 +1,5 @@
+jdk:
+  - openjdk17
+install:
+  - mvn wrapper:wrapper -Dmaven=3.10.3
+  - ./mvnw -B clean install -DskipTests
