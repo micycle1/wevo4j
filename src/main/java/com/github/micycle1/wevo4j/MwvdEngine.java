@@ -168,6 +168,8 @@ public final class MwvdEngine {
 
 			if (cell == null || cell.isEmpty()) {
 				cell = gf.createPolygon();
+			} else {
+				cell.normalize();
 			}
 
 			cell.setUserData(site.id);

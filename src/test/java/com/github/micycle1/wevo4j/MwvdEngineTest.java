@@ -8,6 +8,7 @@ import com.github.micycle1.wevo4j.MwvdConvexBuilder.Site;
 
 import org.junit.jupiter.api.Test;
 import org.locationtech.jts.geom.*;
+import org.locationtech.jts.operation.overlayng.OverlayNG;
 import org.locationtech.jts.operation.overlayng.OverlayNGRobust;
 
 class MwvdEngineTest {
@@ -82,7 +83,7 @@ class MwvdEngineTest {
 				Geometry b = actual[i];
 
 				if (!a.equalsExact(b)) {
-					Geometry difference = OverlayNGRobust.overlay(a, b, org.locationtech.jts.operation.overlayng.OverlayNG.SYMDIFFERENCE);
+					Geometry difference = OverlayNGRobust.overlay(a, b, OverlayNG.SYMDIFFERENCE);
 
 					fail("""
 							Non-deterministic MWVD output
