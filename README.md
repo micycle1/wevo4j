@@ -1,3 +1,5 @@
+[![](https://jitpack.io/v/micycle1/wevo4j.svg)](https://jitpack.io/#micycle1/wevo4j)
+
 # wevo4j
 
 Multiplicatively weighted Voronoi diagrams of point sets, originally based on [wevo](https://github.com/cgalab/wevo).
