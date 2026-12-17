@@ -52,7 +52,7 @@ final class MwvdConvexBuilder {
 	 */
 	private static final double MAX_DISK_RADIUS = 100.0;
 
-	private final List<MwvdModel.Site> sites;
+	private final List<Site> sites;
 	private final double[] xs;
 	private final double[] ys;
 	private final double[] ws;
@@ -88,6 +88,33 @@ final class MwvdConvexBuilder {
 	private double upper;
 
 	/**
+	 * Weighted input site. Natural order is ascending weight, ties broken by id.
+	 */
+	static final class Site implements Comparable<Site> {
+
+		final int id;
+		final Coordinate p;
+		final double w;
+
+		Site(int id, Coordinate p, double w) {
+			if (!(w > 0.0) || !Double.isFinite(w)) {
+				throw new IllegalArgumentException("Weight must be finite and positive");
+			}
+
+			this.id = id;
+			this.p = new Coordinate(p.x, p.y);
+			this.w = w;
+		}
+
+		@Override
+		public int compareTo(Site other) {
+			int c = Double.compare(w, other.w);
+
+			return c != 0 ? c : Integer.compare(id, other.id);
+		}
+	}
+
+	/**
 	 * Node of an immutable kd-style tree over all sites. Since sites are sorted by
 	 * ascending weight, the largest index in a node also carries its largest
 	 * weight.
@@ -103,11 +130,11 @@ final class MwvdConvexBuilder {
 	 * @param sites all sites of the diagram, sorted by ascending weight; they must
 	 *              not change during the lifetime of the builder
 	 */
-	MwvdConvexBuilder(GeometryFactory gf, Envelope box, double chordTol, List<MwvdModel.Site> sites) {
+	MwvdConvexBuilder(GeometryFactory gf, Envelope box, double chordTol, List<Site> sites) {
 		this(gf, box, chordTol, sites, false);
 	}
 
-	MwvdConvexBuilder(GeometryFactory gf, Envelope box, double chordTol, List<MwvdModel.Site> sites, boolean exhaustive) {
+	MwvdConvexBuilder(GeometryFactory gf, Envelope box, double chordTol, List<Site> sites, boolean exhaustive) {
 		this.exhaustive = exhaustive;
 		this.gf = gf;
 		this.box = new Envelope(box);
@@ -125,7 +152,7 @@ final class MwvdConvexBuilder {
 		ws = new double[n];
 
 		for (int i = 0; i < n; i++) {
-			MwvdModel.Site s = this.sites.get(i);
+			Site s = this.sites.get(i);
 
 			order[i] = i;
 			xs[i] = s.p.x;
@@ -140,7 +167,7 @@ final class MwvdConvexBuilder {
 	 * Build the convex base region of sites[index].
 	 */
 	Geometry build(int index) {
-		MwvdModel.Site site = sites.get(index);
+		Site site = sites.get(index);
 
 		originX = site.p.x;
 		originY = site.p.y;
@@ -368,7 +395,7 @@ final class MwvdConvexBuilder {
 		// Restore weight order, keeping ray tie-breaking deterministic.
 		Arrays.sort(candidates, 0, count);
 
-		MwvdModel.Site a = sites.get(index);
+		Site a = sites.get(index);
 
 		for (int k = 0; k < count; k++) {
 			int j = candidates[k];
@@ -919,7 +946,7 @@ final class MwvdConvexBuilder {
 			return new Constraint(nx, ny, 2.0 * distance, 0.0);
 		}
 
-		static Constraint bisector(MwvdModel.Site a, MwvdModel.Site b, double d) {
+		static Constraint bisector(Site a, Site b, double d) {
 			double dx = b.p.x - a.p.x;
 			double dy = b.p.y - a.p.y;
 			double ux = dx / d;

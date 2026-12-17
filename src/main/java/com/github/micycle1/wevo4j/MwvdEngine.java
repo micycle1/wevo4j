@@ -2,6 +2,8 @@ package com.github.micycle1.wevo4j;
 
 import java.util.*;
 
+import com.github.micycle1.wevo4j.MwvdConvexBuilder.Site;
+
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Envelope;
 import org.locationtech.jts.geom.Geometry;
@@ -111,7 +113,7 @@ public final class MwvdEngine {
 			return gf.createGeometryCollection();
 		}
 
-		List<MwvdModel.Site> all = buildSites(input);
+		List<Site> all = buildSites(input);
 		Envelope box = clip == null ? autoClip(all) : new Envelope(clip);
 
 		validateBox(box);
@@ -125,7 +127,7 @@ public final class MwvdEngine {
 		 *
 		 * Equal coincident weights are resolved by input ID.
 		 */
-		List<MwvdModel.Site> sites = uniqueSites(all);
+		List<Site> sites = uniqueSites(all);
 
 		// Ascending weight is essential to the convex decomposition.
 		sites.sort(Comparator.naturalOrder());
@@ -145,7 +147,7 @@ public final class MwvdEngine {
 			 * the entire domain.
 			 */
 			for (int i = 0; i < sites.size() - 1; i++) {
-				MwvdModel.Site s = sites.get(i);
+				Site s = sites.get(i);
 				Geometry base = builder.build(i);
 
 				if (!base.isEmpty()) {
@@ -153,7 +155,7 @@ public final class MwvdEngine {
 				}
 			}
 
-			MwvdModel.Site last = sites.get(sites.size() - 1);
+			Site last = sites.get(sites.size() - 1);
 
 			byId = arrangement.finish(last.id, input.size());
 		}
@@ -161,7 +163,7 @@ public final class MwvdEngine {
 		Geometry[] result = new Geometry[all.size()];
 
 		for (int i = 0; i < all.size(); i++) {
-			MwvdModel.Site site = all.get(i);
+			Site site = all.get(i);
 			Geometry cell = byId[site.id];
 
 			if (cell == null || cell.isEmpty()) {
@@ -175,8 +177,8 @@ public final class MwvdEngine {
 		return gf.createGeometryCollection(result);
 	}
 
-	private static List<MwvdModel.Site> buildSites(List<Coordinate> input) {
-		List<MwvdModel.Site> sites = new ArrayList<>(input.size());
+	private static List<Site> buildSites(List<Coordinate> input) {
+		List<Site> sites = new ArrayList<>(input.size());
 
 		for (int i = 0; i < input.size(); i++) {
 			Coordinate c = Objects.requireNonNull(input.get(i));
@@ -187,21 +189,21 @@ public final class MwvdEngine {
 
 			double w = Double.isFinite(c.getZ()) ? c.getZ() : 1.0;
 
-			sites.add(new MwvdModel.Site(i, c, w));
+			sites.add(new Site(i, c, w));
 		}
 
 		return sites;
 	}
 
-	private static List<MwvdModel.Site> uniqueSites(List<MwvdModel.Site> input) {
-		List<MwvdModel.Site> sorted = new ArrayList<>(input);
+	private static List<Site> uniqueSites(List<Site> input) {
+		List<Site> sorted = new ArrayList<>(input);
 
-		sorted.sort(Comparator.comparingDouble((MwvdModel.Site s) -> s.w).reversed().thenComparingInt(s -> s.id));
+		sorted.sort(Comparator.comparingDouble((Site s) -> s.w).reversed().thenComparingInt(s -> s.id));
 
 		Set<Coordinate> seen = new TreeSet<>();
-		List<MwvdModel.Site> unique = new ArrayList<>(sorted.size());
+		List<Site> unique = new ArrayList<>(sorted.size());
 
-		for (MwvdModel.Site s : sorted) {
+		for (Site s : sorted) {
 			if (seen.add(s.p)) {
 				unique.add(s);
 			}
@@ -210,10 +212,10 @@ public final class MwvdEngine {
 		return unique;
 	}
 
-	private static Envelope autoClip(List<MwvdModel.Site> sites) {
+	private static Envelope autoClip(List<Site> sites) {
 		Envelope box = new Envelope();
 
-		for (MwvdModel.Site s : sites) {
+		for (Site s : sites) {
 			box.expandToInclude(s.p);
 		}
 
