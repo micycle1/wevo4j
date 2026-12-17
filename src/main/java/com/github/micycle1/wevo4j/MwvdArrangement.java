@@ -1,23 +1,33 @@
 package com.github.micycle1.wevo4j;
 
 import java.util.*;
-import java.util.stream.IntStream;
 
 import org.locationtech.jts.geom.Envelope;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.Polygon;
 import org.locationtech.jts.geom.prep.PreparedGeometry;
 import org.locationtech.jts.geom.prep.PreparedGeometryFactory;
-import org.locationtech.jts.index.strtree.STRtree;
-import org.locationtech.jts.operation.overlayng.OverlayNG;
+import org.locationtech.jts.index.hprtree.HPRtree;
+import org.locationtech.jts.operation.overlayng.CoverageUnion;
 import org.locationtech.jts.operation.overlayng.OverlayNGRobust;
+import org.locationtech.jts.operation.polygonize.Polygonizer;
 
+/**
+ * Constructs the MWVD from a globally noded arrangement of convex
+ * dominance-region boundaries.
+ *
+ * Every output cell is assembled from faces of the same planar subdivision.
+ * Consequently, neighbouring cells inherit identical shared boundary segments.
+ */
 final class MwvdArrangement {
 
 	private final GeometryFactory gf;
 	private final Geometry domain;
-	private final ArrayList<Region> regions = new ArrayList<>();
-	private final STRtree index = new STRtree();
+
+	private final List<Region> regions = new ArrayList<>();
+	private final HPRtree index = new HPRtree();
 
 	private static final class Region {
 
@@ -25,12 +35,14 @@ final class MwvdArrangement {
 		final int siteId;
 		final Geometry geometry;
 		final Envelope envelope;
+		final PreparedGeometry prepared;
 
 		Region(int priority, int siteId, Geometry geometry) {
 			this.priority = priority;
 			this.siteId = siteId;
 			this.geometry = geometry;
 			this.envelope = geometry.getEnvelopeInternal();
+			this.prepared = PreparedGeometryFactory.prepare(geometry);
 		}
 	}
 
@@ -58,145 +70,152 @@ final class MwvdArrangement {
 			return result;
 		}
 
-		/*
-		 * Build explicitly before beginning concurrent queries. No further
-		 * modifications are made to the index.
-		 */
 		index.build();
 
 		/*
-		 * The heaviest site is the background region.
-		 *
-		 * It need not be inserted into the spatial index because it can never occlude
-		 * another site.
+		 * Construct a single planar subdivision containing every dominance-region
+		 * boundary.
 		 */
-		Region background = new Region(Integer.MAX_VALUE, defaultSiteId, domain);
-		int n = regions.size();
+		Geometry linework = buildNodedLinework();
 
-		IntStream.range(0, n + 1).parallel().forEach(i -> {
-			Region region = i == n ? background : regions.get(i);
+		Polygonizer polygonizer = new Polygonizer(false);
+		polygonizer.add(linework);
 
-			result[region.siteId] = buildCell(region);
-		});
+		Collection<?> faces = polygonizer.getPolygons();
+
+		/*
+		 * Dangles and cut edges do not bound polygonal faces.
+		 *
+		 * They may arise from collapsed or nearly coincident segments during robust
+		 * noding. Polygonizer already excludes them from the extracted faces.
+		 *
+		 * Validate the resulting coverage rather than rejecting these intermediate
+		 * artefacts.
+		 */
+		if (!polygonizer.getInvalidRingLines().isEmpty()) {
+			throw new IllegalStateException("Invalid rings in MWVD arrangement: " + polygonizer.getInvalidRingLines().size());
+		}
+
+		if (faces.isEmpty()) {
+			throw new IllegalStateException("MWVD arrangement contains no polygonal faces");
+		}
+
+		/*
+		 * Group atomic faces by their winning site.
+		 */
+		List<List<Geometry>> bySite = new ArrayList<>(siteCount);
+
+		for (int i = 0; i < siteCount; i++) {
+			bySite.add(null);
+		}
+
+		PreparedGeometry preparedDomain = PreparedGeometryFactory.prepare(domain);
+
+		for (Object object : faces) {
+			Polygon face = (Polygon) object;
+
+			if (face.isEmpty()) {
+				continue;
+			}
+
+			Point point = face.getInteriorPoint();
+
+			/*
+			 * All base regions have already been clipped to the domain. Retain the test
+			 * nevertheless, so the domain remains the authoritative clipping geometry.
+			 */
+			if (!preparedDomain.covers(point)) {
+				continue;
+			}
+
+			int siteId = findOwner(point, defaultSiteId);
+
+			List<Geometry> owned = bySite.get(siteId);
+
+			if (owned == null) {
+				owned = new ArrayList<>();
+				bySite.set(siteId, owned);
+			}
+
+			owned.add(face);
+		}
+
+		/*
+		 * Dissolve internal edges between faces belonging to the same site.
+		 *
+		 * CoverageUnion removes shared edges without introducing independently computed
+		 * intersection coordinates.
+		 */
+		for (int i = 0; i < siteCount; i++) {
+			List<Geometry> owned = bySite.get(i);
+
+			if (owned == null || owned.isEmpty()) {
+				continue;
+			}
+
+			if (owned.size() == 1) {
+				result[i] = owned.get(0);
+			} else {
+				Geometry coverage = gf.buildGeometry(owned);
+
+				result[i] = CoverageUnion.union(coverage);
+			}
+		}
 
 		return result;
 	}
 
-	private Geometry buildCell(Region target) {
-		List<?> candidates = index.query(target.envelope);
-		ArrayList<Region> blockers = new ArrayList<>();
-		PreparedGeometry prepared = null;
-
-		for (Object candidate : candidates) {
-			Region other = (Region) candidate;
-
-			// Only earlier regions can obscure this region.
-			if (other.priority >= target.priority) {
-				continue;
-			}
-
-			// Envelope contact of zero area cannot affect the polygonal result.
-			if (!overlapsArea(target.envelope, other.envelope)) {
-				continue;
-			}
-
-			/*
-			 * Every base region has already been clipped to the domain. No further
-			 * intersection test is necessary for the background.
-			 */
-			if (target.geometry != domain) {
-				if (prepared == null) {
-					prepared = PreparedGeometryFactory.prepare(target.geometry);
-				}
-
-				if (!prepared.intersects(other.geometry)) {
-					continue;
-				}
-			}
-
-			blockers.add(other);
-		}
-
-		if (blockers.isEmpty()) {
-			return target.geometry.copy();
-		}
-
-		if (blockers.size() == 1) {
-			return subtract(target.geometry, blockers.get(0).geometry);
-		}
-
-		// Stable ordering of overlay inputs.
-		blockers.sort(Comparator.comparingInt(r -> r.priority));
-
-		Geometry mask = buildMask(blockers);
-
-		return subtract(target.geometry, mask);
-	}
-
 	/**
-	 * Construct the occlusion mask.
+	 * Nodes all dominance-region boundaries together.
 	 *
-	 * Disjoint blockers can be passed directly to Difference as a MultiPolygon.
-	 * They do not need to be unioned.
+	 * Unary union of linework both inserts intersection nodes and dissolves
+	 * duplicate coincident segments.
 	 */
-	private Geometry buildMask(List<Region> blockers) {
-		ArrayList<Geometry> geometries = new ArrayList<>(blockers.size());
-
-		for (Region blocker : blockers) {
-			geometries.add(blocker.geometry);
-		}
-
-		Geometry collection = gf.buildGeometry(geometries);
-
-		if (areEnvelopeDisjoint(blockers)) {
-			return collection;
-		}
+	private Geometry buildNodedLinework() {
+		ArrayList<Geometry> boundaries = new ArrayList<>(regions.size() + 1);
 
 		/*
-		 * Polygonal unary union uses cascaded union internally.
-		 *
-		 * Unlike the previous implementation, this operates only on the local occluders
-		 * of a single cell.
+		 * Including the domain boundary ensures that the background region is
+		 * represented by bounded polygonal faces.
 		 */
-		return OverlayNGRobust.union(collection);
+		boundaries.add(domain.getBoundary());
+
+		for (Region region : regions) {
+			boundaries.add(region.geometry.getBoundary());
+		}
+
+		Geometry linework = gf.buildGeometry(boundaries);
+
+		return OverlayNGRobust.union(linework);
 	}
 
 	/**
-	 * Sweep along X to detect potentially overlapping envelopes.
+	 * A face belongs to the earliest dominance region covering its interior. If
+	 * none covers it, it belongs to the background site.
 	 *
-	 * This is conservative: a false positive merely causes a union operation rather
-	 * than changing the geometry.
+	 * Since all dominance boundaries participate in the planar subdivision,
+	 * membership is constant throughout the interior of each atomic face, subject
+	 * to floating-point precision.
 	 */
-	private static boolean areEnvelopeDisjoint(List<Region> regions) {
-		int n = regions.size();
-		Region[] sorted = regions.toArray(Region[]::new);
+	private int findOwner(Point point, int defaultSiteId) {
+		List<?> candidates = index.query(point.getEnvelopeInternal());
 
-		Arrays.sort(sorted, Comparator.comparingDouble(r -> r.envelope.getMinX()));
+		int bestPriority = Integer.MAX_VALUE;
+		int bestSiteId = defaultSiteId;
 
-		for (int i = 0; i < n; i++) {
-			Envelope a = sorted[i].envelope;
+		for (Object candidate : candidates) {
+			Region region = (Region) candidate;
 
-			for (int j = i + 1; j < n; j++) {
-				Envelope b = sorted[j].envelope;
+			if (region.priority >= bestPriority) {
+				continue;
+			}
 
-				if (b.getMinX() > a.getMaxX()) {
-					break;
-				}
-
-				if (a.intersects(b)) {
-					return false;
-				}
+			if (region.prepared.covers(point)) {
+				bestPriority = region.priority;
+				bestSiteId = region.siteId;
 			}
 		}
 
-		return true;
-	}
-
-	private static boolean overlapsArea(Envelope a, Envelope b) {
-		return a.getMinX() < b.getMaxX() && a.getMaxX() > b.getMinX() && a.getMinY() < b.getMaxY() && a.getMaxY() > b.getMinY();
-	}
-
-	private static Geometry subtract(Geometry target, Geometry mask) {
-		return OverlayNGRobust.overlay(target, mask, OverlayNG.DIFFERENCE);
+		return bestSiteId;
 	}
 }
